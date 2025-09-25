@@ -112,8 +112,59 @@ export default async function RootLayout({
           }}
         />
 
-        {/* 主题初始化脚本 - 立即执行避免主题闪烁 */}
-        <script src="/theme-init.js" />
+        {/* 立即从缓存应用主题，避免闪烁 */}
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                try {
+                  // 从localStorage立即获取缓存的主题配置
+                  const cachedTheme = localStorage.getItem('theme-cache');
+                  
+                  if (cachedTheme) {
+                    try {
+                      const themeConfig = JSON.parse(cachedTheme);
+                      console.log('应用缓存主题配置:', themeConfig);
+                      
+                      // 立即应用缓存的主题，避免闪烁
+                      const html = document.documentElement;
+                      
+                      // 清除现有主题
+                      html.removeAttribute('data-theme');
+                      
+                      // 应用缓存的主题
+                      if (themeConfig.defaultTheme && themeConfig.defaultTheme !== 'default') {
+                        html.setAttribute('data-theme', themeConfig.defaultTheme);
+                      }
+                      
+                      // 应用缓存的自定义CSS
+                      if (themeConfig.customCSS) {
+                        let customStyleEl = document.getElementById('custom-theme-css');
+                        if (!customStyleEl) {
+                          customStyleEl = document.createElement('style');
+                          customStyleEl.id = 'custom-theme-css';
+                          document.head.appendChild(customStyleEl);
+                        }
+                        customStyleEl.textContent = themeConfig.customCSS;
+                      }
+                      
+                      console.log('缓存主题已应用:', themeConfig.defaultTheme);
+                    } catch (parseError) {
+                      console.warn('解析缓存主题配置失败:', parseError);
+                      localStorage.removeItem('theme-cache'); // 清除无效缓存
+                    }
+                  } else {
+                    console.log('未找到缓存主题，等待API获取');
+                  }
+                } catch (error) {
+                  console.error('应用缓存主题失败:', error);
+                }
+              })();
+            `,
+          }}
+        />
+
       </head>
       <body
         className={`${inter.className} min-h-screen bg-white text-gray-900 dark:bg-black dark:text-gray-200`}

@@ -2,71 +2,95 @@
 
 import { useEffect } from 'react';
 
-// 全局主题加载器组件
+// 全局主题加载器组件 - 从API同步最新配置，确保缓存与服务端一致
 const GlobalThemeLoader = () => {
   useEffect(() => {
-    const loadGlobalTheme = async () => {
+    const syncThemeWithAPI = async () => {
       try {
-        // 获取全局主题配置
-        const response = await fetch('/api/theme');
+        console.log('从API同步主题配置...');
+        const response = await fetch('/api/admin/config');
         const result = await response.json();
 
-        console.log('获取到全站主题配置:', result);
+        if (result?.Config?.ThemeConfig) {
+          const themeConfig = result.Config.ThemeConfig;
+          const { defaultTheme, customCSS, allowUserCustomization } = themeConfig;
 
-        if (result.success && result.data) {
-          const { defaultTheme, customCSS, allowUserCustomization } = result.data;
+          console.log('API返回主题配置:', {
+            defaultTheme,
+            customCSS,
+            allowUserCustomization
+          });
 
-          // 检查用户是否有自定义设置
-          const userTheme = localStorage.getItem('app-theme');
-          const userCustomCSS = localStorage.getItem('app-custom-css') || '';
+          // 获取当前缓存的主题配置
+          const cachedTheme = getCachedTheme();
 
-          console.log('当前用户设置:', { userTheme, userCustomCSS });
-          console.log('全站配置:', { defaultTheme, customCSS, allowUserCustomization });
+          // 比较API配置与缓存配置
+          const configChanged = !cachedTheme ||
+            cachedTheme.defaultTheme !== defaultTheme ||
+            cachedTheme.customCSS !== customCSS;
 
-          // 如果不允许用户自定义，强制应用全局配置
-          if (!allowUserCustomization) {
-            localStorage.setItem('app-theme', defaultTheme);
-            localStorage.setItem('app-custom-css', customCSS);
-            applyTheme(defaultTheme, customCSS);
-            console.log('强制应用全站配置:', defaultTheme);
-            return;
-          }
-
-          // 智能决定使用哪个主题
-          let finalTheme = defaultTheme;
-          let finalCSS = customCSS;
-
-          // 检查是否需要强制应用全站主题
-          // 如果localStorage中存储的主题与全站默认不同，说明可能是过期的设置，需要更新
-          const shouldForceGlobalTheme = !userTheme || userTheme !== defaultTheme;
-
-          if (shouldForceGlobalTheme) {
-            // 强制应用全站默认配置
-            finalTheme = defaultTheme;
-            finalCSS = customCSS;
-            localStorage.setItem('app-theme', defaultTheme);
-            if (customCSS) {
-              localStorage.setItem('app-custom-css', customCSS);
-            } else {
-              localStorage.removeItem('app-custom-css');
-            }
-            console.log('强制应用全站默认主题:', defaultTheme, '(替换过期设置:', userTheme, ')');
+          if (configChanged) {
+            console.log('检测到主题配置变更，更新应用:', {
+              from: cachedTheme,
+              to: { defaultTheme, customCSS }
+            });
+            applyAndCacheTheme(defaultTheme, customCSS);
           } else {
-            // 用户设置与全站默认一致，使用现有设置
-            finalTheme = userTheme;
-            finalCSS = userCustomCSS || customCSS;
-            console.log('保持一致的主题设置:', userTheme);
+            console.log('主题配置无变化，保持当前设置');
           }
 
-          // 应用最终主题
-          applyTheme(finalTheme, finalCSS);
+          // 将配置存储到运行时配置中，供ThemeManager使用
+          const runtimeConfig = (window as any).RUNTIME_CONFIG;
+          if (runtimeConfig) {
+            runtimeConfig.THEME_CONFIG = themeConfig;
+          }
+        } else {
+          console.log('无法获取主题配置，使用默认配置:', result);
+          // API失败时，如果有缓存就保持，没有缓存就用默认
+          const cachedTheme = getCachedTheme();
+          if (!cachedTheme) {
+            console.log('无缓存，应用默认主题');
+            applyAndCacheTheme('default', '');
+          } else {
+            console.log('保持缓存主题:', cachedTheme);
+          }
         }
       } catch (error) {
-        console.error('加载全局主题配置失败:', error);
-        // 失败时使用本地设置或默认设置
-        const savedTheme = localStorage.getItem('app-theme') || 'default';
-        const savedCustomCSS = localStorage.getItem('app-custom-css') || '';
-        applyTheme(savedTheme, savedCustomCSS);
+        console.error('API同步失败:', error);
+        // 错误时如果有缓存就保持，没有缓存就用默认
+        const cachedTheme = getCachedTheme();
+        if (!cachedTheme) {
+          console.log('无缓存且请求失败，应用默认主题');
+          applyAndCacheTheme('default', '');
+        } else {
+          console.log('请求失败，保持缓存主题:', cachedTheme);
+        }
+      }
+    };
+
+    // 获取缓存的主题配置
+    const getCachedTheme = () => {
+      try {
+        const cached = localStorage.getItem('theme-cache');
+        return cached ? JSON.parse(cached) : null;
+      } catch (error) {
+        console.warn('读取主题缓存失败:', error);
+        localStorage.removeItem('theme-cache');
+        return null;
+      }
+    };
+
+    // 应用主题并缓存
+    const applyAndCacheTheme = (themeId: string, css: string = '') => {
+      applyTheme(themeId, css);
+
+      // 缓存主题配置
+      const themeConfig = { defaultTheme: themeId, customCSS: css };
+      try {
+        localStorage.setItem('theme-cache', JSON.stringify(themeConfig));
+        console.log('主题配置已缓存:', themeConfig);
+      } catch (error) {
+        console.warn('缓存主题配置失败:', error);
       }
     };
 
@@ -83,17 +107,21 @@ const GlobalThemeLoader = () => {
       }
 
       // 应用自定义CSS
-      let customStyleEl = document.getElementById('global-theme-css');
+      let customStyleEl = document.getElementById('custom-theme-css');
       if (!customStyleEl) {
         customStyleEl = document.createElement('style');
-        customStyleEl.id = 'global-theme-css';
+        customStyleEl.id = 'custom-theme-css';
         document.head.appendChild(customStyleEl);
       }
       customStyleEl.textContent = css;
     };
 
-    // 立即加载，不延迟
-    loadGlobalTheme();
+    // 延迟一点时间，确保页面缓存主题已应用，然后同步API配置
+    const timer = setTimeout(() => {
+      syncThemeWithAPI();
+    }, 100);
+
+    return () => clearTimeout(timer);
   }, []);
 
   return null; // 这是一个逻辑组件，不渲染任何内容
